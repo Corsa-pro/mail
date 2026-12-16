@@ -2,7 +2,9 @@
 # Copyright 2024 360ERP (<https://www.360erp.com>)
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
-from odoo.tests import Form, TransactionCase
+from unittest.mock import patch
+
+from odoo.tests import Form, TransactionCase, new_test_user
 
 
 class TestMailComposer(TransactionCase):
@@ -93,3 +95,41 @@ class TestMailComposer(TransactionCase):
         """Test that display_object_attachment_ids is empty without model"""
         composer = self.env["mail.compose.message"].create({})
         self.assertFalse(composer.display_object_attachment_ids)
+
+    def test_04_object_attachments_do_not_search_all_attachments(self):
+        """Reading the selected attachments checks access on them only.
+
+        ir.attachment filters on access in Python. A many2many to it without
+        bypass_search_access checks the access of every attachment in the
+        database each time the field is read or described (fields_get).
+        """
+        user = new_test_user(
+            self.env,
+            login="attach_existing_user",
+            email="attach.existing.user@example.org",
+            groups="base.group_user,base.group_partner_manager",
+        )
+        composer = (
+            self.env["mail.compose.message"]
+            .with_user(user)
+            .with_context(
+                default_composition_mode="comment",
+                default_model=self.partner_01._name,
+                default_res_ids=self.partner_01.ids,
+            )
+            .create({"object_attachment_ids": self.attach1.ids})
+        )
+        attachment_class = type(self.env["ir.attachment"])
+        original_search = attachment_class._search
+        full_searches = []
+
+        def _search(records, domain, *args, **kwargs):
+            if not kwargs.get("bypass_access") and not records.env.su:
+                full_searches.append(domain)
+            return original_search(records, domain, *args, **kwargs)
+
+        composer.invalidate_recordset()
+        with patch.object(attachment_class, "_search", _search):
+            self.assertEqual(composer.object_attachment_ids, self.attach1)
+            composer.fields_get(["object_attachment_ids"])
+        self.assertFalse(full_searches)
