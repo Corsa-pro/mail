@@ -26,6 +26,10 @@ class MailComposeMessage(models.TransientModel):
         column1="wizard_id",
         column2="attachment_id",
         string="Object Attachments",
+        # Like the attachment fields of Odoo itself: ir.attachment filters on
+        # access in Python, so without this each read of the field and each
+        # fields_get() checks the access of every attachment in the database.
+        bypass_search_access=True,
     )
     display_object_attachment_ids = fields.One2many(
         comodel_name="ir.attachment",
